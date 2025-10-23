@@ -30,7 +30,7 @@ Suparestore solves this by:
 
 ### Key Benefits
 
-✅ **Version-aware**: Catalogs are specific to PostgreSQL versions (13, 14, 15, 16, etc.)
+✅ **Version-aware**: Catalogs are specific to PostgreSQL versions (13, 14, 15, 16, 17, etc.)
 ✅ **Configuration-aware**: Each migration file creates a unique catalog
 ✅ **Automated validation**: No manual checking of extensions, functions, types
 ✅ **Physical backup support**: Works directly with pg_basebackup output
