@@ -637,6 +637,68 @@ suparestore/
 └── README.md              # This file
 ```
 
+## Test Suite
+
+Suparestore includes a comprehensive property-based test suite that validates the tool against real Supabase Postgres releases with WAL-G backups.
+
+### Overview
+
+The test suite:
+- Tests against actual Supabase Postgres releases (via Nix flakes)
+- Uses WAL-G to create local physical backups
+- Employs property-based testing to generate random database schemas
+- Validates catalog generation and backup validation across versions
+- Automatically sets up, runs tests, and cleans up
+
+### Running Tests
+
+```bash
+# Run all tests with default versions
+nix run .#test-suite
+
+# Test specific Supabase Postgres versions
+nix run .#test-suite -- --versions v17.0.0,v16.5.1,v15.8.0
+
+# Run more test cases per version
+nix run .#test-suite -- --num-tests 50
+
+# Verbose output
+nix run .#test-suite -- --verbose
+```
+
+### Test Flow
+
+For each Supabase Postgres version:
+
+1. **Setup**: Start Postgres via `nix run github:supabase/postgres/<tag>#start-server`
+2. **Catalog Generation**: Generate expected catalog for this version
+3. **Schema Generation**: Randomly create:
+   - 3-10 extensions in correct schemas
+   - Tables with RLS policies
+   - Functions and triggers
+   - Test data
+4. **Backup Creation**: Create physical backup with WAL-G (local storage only)
+5. **Validation**: Validate backup against catalog
+6. **Verification**: Assert all objects are present and correct
+7. **Cleanup**: Stop Postgres, remove temp files
+
+### Configuration
+
+Test suite can be configured via command-line flags:
+
+- `--versions` - Comma-separated list of Supabase Postgres git tags (default: v17.0.0,v16.5.1)
+- `--num-tests` - Number of property test cases per version (default: 10)
+- `--catalog-db` - Catalog database URL (default: postgresql://localhost/suparestore_test_catalogs)
+- `--keep-artifacts` - Don't clean up backups and temp files after tests
+- `--verbose` - Detailed output
+
+### Extension Schema Detection
+
+The test suite automatically detects which schema each extension should be installed in by parsing the Supabase Postgres test suite:
+- https://github.com/supabase/postgres/tree/INDATA-152/nix/tests/sql
+
+Extensions are randomly selected and installed in their correct schemas (e.g., `pgsodium` in `pgsodium` schema, `uuid-ossp` in `public`).
+
 ## Future Enhancements
 
 - [ ] Table schema comparison (columns, constraints)
