@@ -102,6 +102,31 @@
             mkdir -p $out
             echo "All tools built successfully" > $out/result
           '';
+
+          # Compile check for Elixir scripts
+          scripts-compile = pkgs.runCommand "suparestore-scripts-compile" {
+            buildInputs = [ elixir ];
+          } ''
+            export HOME=$TMPDIR
+            mkdir -p .nix-mix .nix-hex
+            export MIX_HOME=$PWD/.nix-mix
+            export HEX_HOME=$PWD/.nix-hex
+            export PATH=$MIX_HOME/bin:$HEX_HOME/bin:$PATH
+            export ELIXIR_ERL_OPTIONS="+fnu"
+
+            # Compile each script by running with --help to verify syntax
+            echo "Checking catalog_generator.exs..."
+            ${elixir}/bin/elixir ${catalogGeneratorScript} --help > /dev/null
+
+            echo "Checking backup_validator.exs..."
+            ${elixir}/bin/elixir ${backupValidatorScript} --help > /dev/null
+
+            echo "Checking test_suite.exs..."
+            ${elixir}/bin/elixir ${testSuiteScript} --help > /dev/null
+
+            mkdir -p $out
+            echo "All scripts checked successfully" > $out/result
+          '';
         };
 
         devShells.default = pkgs.mkShell {
