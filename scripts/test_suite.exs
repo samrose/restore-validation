@@ -212,9 +212,10 @@ defmodule SuparestoreTest do
     major_version = extract_major_version(version)
 
     with {:ok, pg_info} <- SupabasePostgres.start(version, major_version, opts.verbose),
+         actual_pg_version <- File.read!(Path.join(pg_info.temp_dir, "PG_VERSION")) |> String.trim(),
          {:ok, migration_file} <- generate_test_migration(pg_info, opts),
          :ok <- apply_migration(pg_info, migration_file, opts),
-         :ok <- generate_expected_catalog(pg_info, migration_file, major_version, opts),
+         :ok <- generate_expected_catalog(pg_info, migration_file, actual_pg_version, opts),
          :ok <- run_backup_tests(pg_info, migration_file, opts) do
       cleanup_version(pg_info, opts)
       IO.puts("  ✓ #{version} passed")
@@ -666,7 +667,7 @@ defmodule SuparestoreTest do
       |> String.trim()
 
     # Drop the first extension and a test table to create differences
-    System.cmd("#{pg_info.pg_bin}/psql", [
+    {drop_output, drop_exit} = System.cmd("#{pg_info.pg_bin}/psql", [
       "-h", "localhost",
       "-p", "#{temp_port}",
       "-U", current_user,
@@ -674,16 +675,30 @@ defmodule SuparestoreTest do
       "-c", "DROP EXTENSION IF EXISTS #{extension_to_drop} CASCADE; DROP TABLE IF EXISTS public.test_table_1 CASCADE;"
     ], stderr_to_stdout: true)
 
+    if opts.verbose and drop_exit != 0 do
+      IO.puts("        [DEMO] Drop command failed: #{drop_output}")
+    end
+
+    # Checkpoint to ensure changes are persisted
+    System.cmd("#{pg_info.pg_bin}/psql", [
+      "-h", "localhost",
+      "-p", "#{temp_port}",
+      "-U", current_user,
+      "-d", "postgres",
+      "-c", "CHECKPOINT;"
+    ], stderr_to_stdout: true)
+
     # Stop the PostgreSQL instance
     System.cmd("#{pg_info.pg_bin}/pg_ctl", [
       "-D", extracted_dir,
       "stop",
-      "-m", "fast"
+      "-m", "immediate"
     ], stderr_to_stdout: true)
 
     Process.sleep(1000)
 
     if opts.verbose, do: IO.puts("        [DEMO] Backup corrupted: removed '#{extension_to_drop}' extension and test_table_1")
+
   end
 
   defp extract_walg_backup(walg_prefix, backup_dir, opts) do
@@ -807,6 +822,50 @@ defmodule SuparestoreTest do
     unless opts.keep_artifacts do
       # Clean up temp files
       File.rm_rf!(pg_info.temp_dir)
+    end
+  end
+
+  defp cleanup_orphaned_processes() do
+    # Kill any PostgreSQL processes from previous test runs that are in temp directories
+    try do
+      case System.cmd("pkill", ["-f", "postgres.*tmp"], stderr_to_stdout: true) do
+        {_, 0} ->
+          Process.sleep(2000)  # Wait for processes to die
+          IO.puts("Cleaned up orphaned PostgreSQL processes")
+        {_, _} ->
+          :ok  # No processes to kill
+      end
+    rescue
+      ErlangError -> :ok  # pkill not available (e.g., in Nix sandbox)
+    end
+
+    # Clean up orphaned shared memory segments (macOS specific)
+    current_user = current_user()
+    try do
+      case System.cmd("ipcs", ["-m"], stderr_to_stdout: true) do
+        {output, 0} ->
+          # Find shared memory segments owned by current user
+          output
+          |> String.split("\n")
+          |> Enum.filter(&String.contains?(&1, current_user))
+          |> Enum.each(fn line ->
+            # Extract the shared memory ID (second column)
+            case String.split(line) do
+              [_type, id | _] when id != "ID" ->
+                try do
+                  System.cmd("ipcrm", ["-m", id], stderr_to_stdout: true)
+                rescue
+                  ErlangError -> :ok
+                end
+              _ ->
+                :ok
+            end
+          end)
+        {_, _} ->
+          :ok  # ipcs not available or failed
+      end
+    rescue
+      ErlangError -> :ok  # ipcs not available
     end
   end
 end
@@ -968,38 +1027,6 @@ defmodule ExtensionSchemaMap do
 
   def get_schema(extension_name) do
     Map.get(@schema_map, extension_name, "public")
-  end
-
-  defp cleanup_orphaned_processes() do
-    # Kill any PostgreSQL processes from previous test runs that are in temp directories
-    case System.cmd("pkill", ["-f", "postgres.*tmp"], stderr_to_stdout: true) do
-      {_, 0} ->
-        Process.sleep(2000)  # Wait for processes to die
-        IO.puts("Cleaned up orphaned PostgreSQL processes")
-      {_, _} ->
-        :ok  # No processes to kill
-    end
-
-    # Clean up orphaned shared memory segments (macOS specific)
-    current_user = current_user()
-    case System.cmd("ipcs", ["-m"], stderr_to_stdout: true) do
-      {output, 0} ->
-        # Find shared memory segments owned by current user
-        output
-        |> String.split("\n")
-        |> Enum.filter(&String.contains?(&1, current_user))
-        |> Enum.each(fn line ->
-          # Extract the shared memory ID (second column)
-          case String.split(line) do
-            [_type, id | _] when id != "ID" ->
-              System.cmd("ipcrm", ["-m", id], stderr_to_stdout: true)
-            _ ->
-              :ok
-          end
-        end)
-      {_, _} ->
-        :ok  # ipcs not available or failed
-    end
   end
 end
 
